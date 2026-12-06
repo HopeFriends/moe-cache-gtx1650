@@ -10,6 +10,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: moe-cache-gtx1650
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: windows-2022
@@ -20,9 +24,55 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: GenerelSchwerz/llama.cpp
-          ref: moe-cache
+          ref: f3f31a788f05d99f9404afe90f9de4baaa2f6e6f
           path: source
           submodules: recursive
+
+      - name: Fix MSVC constructor compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $count = 0
+
+          $files = Get-ChildItem source/common -Recurse -File |
+            Where-Object {
+              $_.Extension -in @(".cpp", ".h", ".hpp")
+            }
+
+          foreach ($file in $files) {
+            $content = [System.IO.File]::ReadAllText($file.FullName)
+
+            $pattern = '\bexplicit\s+(common_ngram_chain_policy\s*\()'
+
+            $matches = [regex]::Matches($content, $pattern)
+
+            if ($matches.Count -gt 0) {
+              $patched = [regex]::Replace(
+                $content,
+                $pattern,
+                '$1'
+              )
+
+              [System.IO.File]::WriteAllText(
+                $file.FullName,
+                $patched,
+                [System.Text.UTF8Encoding]::new($false)
+              )
+
+              $count += $matches.Count
+
+              Write-Host "Patched: $($file.FullName)"
+            }
+          }
+
+          if ($count -eq 0) {
+            throw "MSVC constructor patch target not found"
+          }
+
+          Write-Host "Patched constructors: $count"
+
+          git -C source diff --stat
+          git -C source diff
 
       - name: Install CUDA Toolkit
         uses: Jimver/cuda-toolkit@v0.2.36
@@ -102,6 +152,9 @@ jobs:
 
           nvcc --version |
             Out-File package/build-info.txt -Append
+
+          git -C source diff |
+            Out-File package/msvc-compatibility.patch
 
           Get-ChildItem package
 
