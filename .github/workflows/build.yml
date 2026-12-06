@@ -1,7 +1,41 @@
+
+name: Build MoE Cache GTX 1650
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+
+    steps:
+      - name: Download original MoE Cache
+        uses: actions/checkout@v4
+        with:
+          repository: GenerelSchwerz/llama.cpp
+          ref: moe-cache
+          path: source
+          submodules: recursive
+
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '13.2.0'
+
       - name: Configure GTX 1650
         shell: pwsh
         run: |
+          $ErrorActionPreference = "Stop"
+
           nvcc --version
+          cmake --version
 
           cmake -S source -B source/build `
             -G "Visual Studio 17 2022" `
@@ -21,3 +55,61 @@
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
+
+      - name: Compile llama-server
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          cmake --build source/build `
+            --config Release `
+            --target llama-server `
+            --parallel 4
+
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+      - name: Package portable build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          New-Item -ItemType Directory -Force package
+
+          Copy-Item source/build/bin/Release/* `
+            package/ -Recurse -Force
+
+          $patterns = @(
+            "cudart*.dll",
+            "cublas*.dll",
+            "nvrtc*.dll",
+            "nvJitLink*.dll"
+          )
+
+          foreach ($pattern in $patterns) {
+            Get-ChildItem "$env:CUDA_PATH\bin" `
+              -Recurse -Filter $pattern -File |
+              Copy-Item -Destination package -Force
+          }
+
+          if (!(Test-Path package/llama-server.exe)) {
+            throw "llama-server.exe not found"
+          }
+
+          git -C source rev-parse HEAD |
+            Out-File package/build-info.txt
+
+          nvcc --version |
+            Out-File package/build-info.txt -Append
+
+          Get-ChildItem package
+
+      - name: Upload ready build
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-moe-cache-GTX1650-CUDA
+          path: package/
+          compression-level: 6
+          retention-days: 7
+          if-no-files-found: error
