@@ -1,34 +1,3 @@
-
-name: Build MoE Cache GTX 1650
-
-on:
-  workflow_dispatch:
-  push:
-    paths:
-      - '.github/workflows/build.yml'
-
-permissions:
-  contents: read
-
-jobs:
-  build:
-    runs-on: windows-2022
-    timeout-minutes: 120
-
-    steps:
-      - name: Download original MoE Cache
-        uses: actions/checkout@v4
-        with:
-          repository: GenerelSchwerz/llama.cpp
-          ref: moe-cache
-          path: source
-          submodules: recursive
-
-      - name: Install CUDA Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.36
-        with:
-          cuda: '13.2.0'
-
       - name: Configure GTX 1650
         shell: pwsh
         run: |
@@ -40,57 +9,15 @@ jobs:
             -DGGML_CUDA=ON `
             -DCMAKE_CUDA_ARCHITECTURES=75 `
             -DGGML_NATIVE=OFF `
+            -DBUILD_SHARED_LIBS=OFF `
+            -DGGML_BACKEND_DL=OFF `
+            -DLLAMA_BUILD_UI=OFF `
+            -DLLAMA_USE_PREBUILT_UI=OFF `
+            -DLLAMA_BUILD_TESTS=OFF `
+            -DLLAMA_BUILD_EXAMPLES=OFF `
+            -DLLAMA_BUILD_SERVER=ON `
             -DLLAMA_CURL=OFF
 
           if ($LASTEXITCODE -ne 0) {
             exit $LASTEXITCODE
           }
-
-      - name: Compile llama-server
-        shell: pwsh
-        run: |
-          cmake --build source/build `
-            --config Release `
-            --target llama-server `
-            --parallel 4
-
-          if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
-          }
-
-      - name: Package portable build
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force package
-
-          Copy-Item source/build/bin/Release/* package/ -Recurse
-
-          $patterns = @(
-            "cudart*.dll",
-            "cublas*.dll",
-            "nvrtc*.dll",
-            "nvJitLink*.dll"
-          )
-
-          foreach ($pattern in $patterns) {
-            Get-ChildItem "$env:CUDA_PATH\bin" `
-              -Recurse -Filter $pattern |
-              Copy-Item -Destination package -Force
-          }
-
-          if (!(Test-Path package/llama-server.exe)) {
-            throw "llama-server.exe not found"
-          }
-
-          git -C source rev-parse HEAD |
-            Out-File package/build-info.txt
-
-          Get-ChildItem package
-
-      - name: Upload ready build
-        uses: actions/upload-artifact@v4
-        with:
-          name: llama-moe-cache-GTX1650-CUDA
-          path: package/
-          compression-level: 6
-          retention-days: 7
